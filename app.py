@@ -248,6 +248,7 @@ if selection_mode != "Modelos Qwen Oficiais":
     (tab_conversa,) = st.tabs(["Faça o seu Poema"])
     with tab_conversa:
         st.subheader(selected_model.removesuffix(":latest"))
+        perfil_prompt = None
         try:
             detalhes = requests.post(
                 f"{qwen_backend.OLLAMA_BASE_URL}/api/show",
@@ -255,7 +256,8 @@ if selection_mode != "Modelos Qwen Oficiais":
                 timeout=5,
             )
             detalhes.raise_for_status()
-            perfil_salvo = ler_perfil(detalhes.json().get("system") or "")
+            perfil_prompt = detalhes.json().get("system") or ""
+            perfil_salvo = ler_perfil(perfil_prompt)
         except (requests.RequestException, ValueError):
             st.warning("Não foi possível carregar as características deste poeta.")
         else:
@@ -274,6 +276,8 @@ if selection_mode != "Modelos Qwen Oficiais":
         revisao_avaliacao = None
         for indice, mensagem in enumerate(mensagens):
             with st.chat_message(mensagem["role"]):
+                if mensagem.get("feedback_aplicado"):
+                    st.caption(f"Revisão: {mensagem['feedback_aplicado']}")
                 st.markdown(mensagem.get("display", mensagem["content"]))
                 if mensagem["role"] == "assistant":
                     identificador = mensagem.setdefault("id", uuid4().hex)
@@ -296,14 +300,14 @@ if selection_mode != "Modelos Qwen Oficiais":
                                     placeholder="Selecione uma nota", help=ajuda,
                                     key=f"nota_{identificador}_{criterio}",
                                 )
-                            salvar = st.form_submit_button("Salvar avaliação")
+                            salvar = st.form_submit_button("Salvar e revisar poema", disabled=not ollama_online)
                         if salvar:
                             if any(nota is None for nota in notas.values()):
                                 st.warning("Selecione uma nota para os três critérios.")
                             else:
                                 mensagem["avaliacao"] = notas
                                 avaliacao = notas
-                                st.success("Avaliação salva!")
+                                revisao_avaliacao = (indice, mensagem)
                         if avaliacao:
                             st.caption("Notas salvas: " + " · ".join(
                                 f"{criterios[criterio][0]}: {nota}/5"
@@ -337,6 +341,17 @@ if selection_mode != "Modelos Qwen Oficiais":
         if revisao_avaliacao:
             nova_mensagem["display"] = "✨ Revisão solicitada com base nas notas do poema selecionado."
         historico = mensagens[:revisao_avaliacao[0] + 1] if revisao_avaliacao else mensagens
+        pedido_original = pedido
+        ajustes = []
+        if alvo is not None:
+            pedido_original = alvo.get("pedido_original") or next(
+                (m["content"] for m in reversed(historico) if m["role"] == "user" and "display" not in m), ""
+            )
+            ajustes = list(alvo.get("ajustes", []))
+            # Não envie versões antigas: elas incentivam cópia e podem ocupar todo o contexto.
+            historico = [{"role": "user", "content": pedido_original}]
+            if ajustes:
+                historico.append({"role": "user", "content": "Ajustes anteriores a preservar quando compatíveis com o feedback atual:\n" + "\n".join(ajustes)})
         contexto = [{"role": m["role"], "content": m["content"]}
                     for m in [*historico, nova_mensagem]]
         with tab_conversa:
@@ -345,8 +360,10 @@ if selection_mode != "Modelos Qwen Oficiais":
             with st.chat_message("assistant"):
                 try:
                     if alvo is not None:
-                        with st.spinner("Revisando o poema com seu feedback..."):
-                            resposta = qwen_backend.revisar_poema(selected_model, contexto, alvo["content"])
+                        if perfil_prompt is None:
+                            raise ValueError("Não foi possível carregar o perfil do poeta para a revisão. Tente novamente.")
+                        with st.spinner("Revisando e verificando se o feedback foi aplicado..."):
+                            resposta = qwen_backend.revisar_poema(selected_model, contexto, alvo["content"], perfil_prompt)
                         st.markdown(resposta)
                     else:
                         resposta = st.write_stream(qwen_backend.stream_chat(
@@ -357,7 +374,14 @@ if selection_mode != "Modelos Qwen Oficiais":
                 except Exception as erro:
                     st.error(f"Não foi possível concluir a geração: {erro}")
                 else:
-                    mensagens.extend([nova_mensagem, {"role": "assistant", "content": resposta}])
+                    if alvo is not None:
+                        ajuste = (qwen_backend.ACOES_REVISAO[melhoria] if melhoria else
+                                  conteudo.split("\n\nAVALIAÇÃO ATUAL", 1)[1])
+                        if ajuste not in ajustes:
+                            ajustes.append(ajuste)
+                    mensagens.extend([nova_mensagem, {"role": "assistant", "content": resposta,
+                                                      "pedido_original": pedido_original, "ajustes": ajustes,
+                                                      "feedback_aplicado": (melhoria or "avaliação por critérios") if alvo is not None else None}])
                     st.rerun()
     st.stop()
 

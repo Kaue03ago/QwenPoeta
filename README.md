@@ -6,6 +6,23 @@ O projeto traduz conceitos técnicos de inteligência artificial (como *temperat
 
 ---
 
+## Revisão por feedback
+
+No chat de um poeta personalizado, use os atalhos abaixo do último poema ou preencha
+as três notas e clique em **Salvar e revisar poema**. As notas ficam vinculadas à versão
+avaliada durante a sessão; limpar a conversa também remove as avaliações.
+
+A revisão usa o pedido original, o perfil do poeta e os ajustes daquela versão. O sistema
+verifica cópias, quantidade explicitamente solicitada de versos e respostas incompletas.
+Uma segunda chamada ao modelo avalia o atendimento do feedback; se reprovar, há uma nova
+tentativa. Essa avaliação automática pode errar e não garante qualidade literária.
+Uma falha preserva o poema anterior e mostra o motivo. Revisar pode demorar mais que gerar
+um poema, pois envolve geração e avaliação.
+
+O Ollama deve oferecer [saída estruturada por JSON Schema](https://docs.ollama.com/capabilities/structured-outputs).
+Os testes de interface e tratamento de falhas usam respostas simuladas e podem ser executados com
+`python -m unittest discover -s tests -v`; eles não medem a qualidade de um modelo real.
+
 ## 🏛️ Estrutura do Repositório
 
 O projeto possui arquitetura desacoplada, separando a lógica de backend da interface gráfica:
